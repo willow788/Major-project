@@ -1,4 +1,10 @@
 import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DB_PATH = BASE_DIR / "bank.db"
+
 print('connecting to database...')
 
 print('wellcome to the major project !.. the beginning of the end')
@@ -11,7 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS accounts (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-  account_no TEXT UNIQUE NOT NULL, balance REAL NOT NULL DEFAULT 0);
+  account_no TEXT UNIQUE NOT NULL, balance_paise INTEGER NOT NULL DEFAULT 0);
 
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY, from_acc INTEGER, to_acc INTEGER,
@@ -29,10 +35,20 @@ CREATE TABLE IF NOT EXISTS blocked_ips (
   ip TEXT PRIMARY KEY, reason TEXT, blocked_at TEXT DEFAULT CURRENT_TIMESTAMP);
 """
 
-def get_db(path = "bank.db"):
+def get_db():
 
     #connect to the database
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON")
+
+    account_columns = {
+      row[1] for row in conn.execute("PRAGMA table_info(accounts)")
+    }
+    if account_columns and "balance_paise" not in account_columns:
+      conn.execute(
+        "ALTER TABLE accounts ADD COLUMN balance_paise "
+        "INTEGER NOT NULL DEFAULT 0"
+      )
 
     #changing the behavior of rows to get optimised objets rather than tuples
 
@@ -41,10 +57,10 @@ def get_db(path = "bank.db"):
 
 #writing the function to initialise the db
 def init_Db():
-    with get_db() as conn:
+    with closing(get_db()) as db:
+        db.executescript(SCHEMA)
+        
 
-        #execting the schema to create the tables
-        conn.executescript(SCHEMA)
 
 
 if __name__ == "__main__":
