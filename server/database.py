@@ -56,7 +56,7 @@ def get_db():
     return conn
 
 #writing the function to initialise the db
-def init_Db():
+def init_db():
     with closing(get_db()) as db:
         db.executescript(SCHEMA)
         
