@@ -38,7 +38,7 @@ def register_user(username, password):
             )
             account_no = "".join(secrets.choice("0123456789") for _ in range(10))
             conn.execute(
-                "INSERT INTO accounts (user_id, account_no, balance_cents) VALUES (?, ?, ?)",
+                "INSERT INTO accounts (user_id, account_no, balance_paise) VALUES (?, ?, ?)",
                 (cur.lastrowid, account_no, STARTING_BALANCE_CENTS),
             )
     except sqlite3.IntegrityError:
