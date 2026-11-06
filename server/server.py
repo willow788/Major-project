@@ -2,6 +2,8 @@ import os
 from flask import Flask, request, session, jsonify
 from database import init_db
 import auth
+from functools import wraps
+import transactions
 
 app = Flask(__name__)
 
@@ -36,6 +38,48 @@ def login():
     session.clear()
     session["user_id"] = user_id
     return jsonify({"ok": True, "message": "Logged in"})
+
+def login_required(f):
+    @wraps(f)   # keeps the original function name, which Flask needs for routing
+    def wrapper(*args, **kwargs):
+        if "user_id" not in session:
+            return jsonify({"ok": False, "message": "Login required"}), 401
+        return f(*args, **kwargs)
+    return wrapper
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return jsonify({"ok": True, "message": "Logged out"})
+
+
+@app.route("/balance")
+@login_required
+def balance():
+    info = transactions.get_balance(session["user_id"])
+    if info is None:
+        return jsonify({"ok": False, "message": "No account found"}), 404
+    return jsonify({"ok": True, **info})
+
+
+@app.route("/history")
+@login_required
+def history():
+    return jsonify({"ok": True, "transactions": transactions.get_history(session["user_id"])})
+
+
+@app.route("/transfer", methods=["POST"])
+@login_required
+def transfer():
+    data = request.get_json(silent=True) or {}
+    ok, message, new_balance = transactions.transfer(
+        session["user_id"], data.get("to_account"), data.get("amount")
+    )
+    body = {"ok": ok, "message": message}
+    if ok:
+        body["new_balance"] = transactions.cents_to_str(new_balance)
+    return jsonify(body), (200 if ok else 400)
 
 
 if __name__ == "__main__":
