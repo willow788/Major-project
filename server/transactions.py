@@ -30,12 +30,12 @@ def parse_amount(raw):
 def get_balance(user_id):
     with get_db() as conn:
         row = conn.execute(
-            "SELECT account_no, balance_cents FROM accounts WHERE user_id = ?",
+            "SELECT account_no, balance_paise FROM accounts WHERE user_id = ?",
             (user_id,),
         ).fetchone()
     if row is None:
         return None
-    return {"account_no": row["account_no"], "balance": cents_to_str(row["balance_cents"])}
+    return {"account_no": row["account_no"], "balance": cents_to_str(row["balance_paise"])}
 
 
 def transfer(user_id, to_account_no, raw_amount):
@@ -69,30 +69,30 @@ def transfer(user_id, to_account_no, raw_amount):
 
         # The balance check and the debit are ONE statement, so they can't be split by a race
         cur = conn.execute(
-            "UPDATE accounts SET balance_cents = balance_cents - ? "
-            "WHERE id = ? AND balance_cents >= ?",
+            "UPDATE accounts SET balance_paise = balance_paise - ? "
+            "WHERE id = ? AND balance_paise >= ?",
             (cents, sender["id"], cents),
         )
         if cur.rowcount != 1:
             conn.execute(
-                "INSERT INTO transactions (from_acc, to_acc, amount_cents, status) "
+                "INSERT INTO transactions (from_acc, to_acc, amount, status) "
                 "VALUES (?, ?, ?, 'failed')",
                 (sender["id"], receiver["id"], cents),
             )
             return False, "Insufficient funds", None   # the 'failed' row is still committed
 
         conn.execute(
-            "UPDATE accounts SET balance_cents = balance_cents + ? WHERE id = ?",
+            "UPDATE accounts SET balance_paise = balance_paise + ? WHERE id = ?",
             (cents, receiver["id"]),
         )
         conn.execute(
-            "INSERT INTO transactions (from_acc, to_acc, amount_cents, status) "
+            "INSERT INTO transactions (from_acc, to_acc, amount, status) "
             "VALUES (?, ?, ?, 'completed')",
             (sender["id"], receiver["id"], cents),
         )
         new_balance = conn.execute(
-            "SELECT balance_cents FROM accounts WHERE id = ?", (sender["id"],)
-        ).fetchone()["balance_cents"]
+            "SELECT balance_paise FROM accounts WHERE id = ?", (sender["id"],)
+        ).fetchone()["balance_paise"]
     return True, "Transfer completed", new_balance
 
 
@@ -100,7 +100,7 @@ def get_history(user_id, limit=50):
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT t.id, t.timestamp, t.amount_cents, t.status,
+            SELECT t.id, t.timestamp, t.amount, t.status,
                    fa.account_no AS from_acc, ta.account_no AS to_acc,
                    fa.user_id AS from_user
             FROM transactions t
@@ -120,7 +120,7 @@ def get_history(user_id, limit=50):
             "direction": "sent" if r["from_user"] == user_id else "received",
             "from": r["from_acc"],
             "to": r["to_acc"],
-            "amount": cents_to_str(r["amount_cents"]),
+            "amount": cents_to_str(r["amount"]),
             "status": r["status"],
         }
         for r in rows
