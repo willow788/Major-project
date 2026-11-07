@@ -4,7 +4,10 @@ from database import init_db
 import auth
 from functools import wraps
 import transactions
+import time
+import mfa
 
+PENDING_TTL = 5 * 60  # seconds to wait for a pending TOTP code before it expires
 app = Flask(__name__)
 
 # Secret key signs the session cookie so users can't edit it. Keep it out of the code.
@@ -31,13 +34,20 @@ def register():
 @app.route("/login", methods=["POST"])
 def login():
     data = request.get_json(silent=True) or {}
-    user_id = auth.check_login(data.get("username"), data.get("password"), request.remote_addr)
-    if user_id is None:
-        # Same message for wrong user and wrong password
+    username = data.get("username")
+    user = auth.check_login(username, data.get("password"), request.remote_addr)
+    if user is None:
         return jsonify({"ok": False, "message": "Invalid username or password"}), 401
+
     session.clear()
-    session["user_id"] = user_id
-    return jsonify({"ok": True, "message": "Logged in"})
+    if user["mfa_enabled"]:
+        # Password was right, but NOT fully logged in: no "user_id", so login_required still blocks
+        session["pending"] = {"id": user["id"], "username": username, "t": time.time()}
+        return jsonify({"ok": True, "mfa_required": True,
+                        "message": "Enter your authenticator code"})
+    session["user_id"] = user["id"]
+    return jsonify({"ok": True, "mfa_required": False, "message": "Logged in"})
+
 
 def login_required(f):
     @wraps(f)   # keeps the original function name, which Flask needs for routing
@@ -46,6 +56,45 @@ def login_required(f):
             return jsonify({"ok": False, "message": "Login required"}), 401
         return f(*args, **kwargs)
     return wrapper
+
+@app.route("/login/mfa", methods=["POST"])
+def login_mfa():
+    pending = session.get("pending")
+    if not pending or time.time() - pending["t"] > PENDING_TTL:
+        session.clear()
+        return jsonify({"ok": False, "message": "Start login again"}), 401
+
+    # The counter lives in the DB, not the cookie: a cookie can be replayed to reset a counter
+    if auth.too_many_failures(pending["username"], "mfa"):
+        return jsonify({"ok": False, "message": "Too many attempts, try again later"}), 429
+
+    data = request.get_json(silent=True) or {}
+    ok = mfa.verify_code(pending["id"], data.get("code"))
+    auth.record_attempt(pending["username"], request.remote_addr, ok, "mfa")
+    if not ok:
+        return jsonify({"ok": False, "message": "Invalid code"}), 401
+
+    session.clear()
+    session["user_id"] = pending["id"]
+    return jsonify({"ok": True, "message": "Logged in"})
+
+
+@app.route("/mfa/setup", methods=["POST"])
+@login_required
+def mfa_setup():
+    info, err = mfa.begin_enrollment(session["user_id"])
+    if err:
+        return jsonify({"ok": False, "message": err}), 400
+    return jsonify({"ok": True, **info})
+
+
+@app.route("/mfa/enable", methods=["POST"])
+@login_required
+def mfa_enable():
+    data = request.get_json(silent=True) or {}
+    if mfa.verify_code(session["user_id"], data.get("code"), enabling=True):
+        return jsonify({"ok": True, "message": "MFA enabled"})
+    return jsonify({"ok": False, "message": "Invalid code"}), 400
 
 
 @app.route("/logout", methods=["POST"])

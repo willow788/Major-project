@@ -55,10 +55,18 @@ def get_db():
     conn.row_factory = sqlite3.Row 
     return conn
 
-#writing the function to initialise the db
+def _add_column_if_missing(conn, table, column, ddl):
+    cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init_db():
-    with closing(get_db()) as db:
-        db.executescript(SCHEMA)
+    with get_db() as conn:
+        conn.executescript(SCHEMA)
+        _add_column_if_missing(conn, "users", "mfa_enabled", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(conn, "users", "totp_last_step", "INTEGER NOT NULL DEFAULT 0")
+        _add_column_if_missing(conn, "login_attempts", "kind", "TEXT NOT NULL DEFAULT 'password'")
         
 
 

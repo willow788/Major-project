@@ -47,25 +47,47 @@ def register_user(username, password):
 
 
 def check_login(username, password, ip):
-    """Return the user's id on success, else None. Every attempt is logged."""
+    """Return {'id': .., 'mfa_enabled': bool} if the password is right, else None."""
     if not isinstance(username, str) or not isinstance(password, str):
         return None
 
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, password_hash FROM users WHERE username = ?", (username,)
+            "SELECT id, password_hash, mfa_enabled FROM users WHERE username = ?",
+            (username,),
         ).fetchone()
 
         stored = row["password_hash"].encode() if row else _DUMMY_HASH
         try:
             password_ok = bcrypt.checkpw(password.encode(), stored)
-        except ValueError:  # e.g. password longer than 72 bytes
+        except ValueError:
             password_ok = False
         ok = bool(row) and password_ok
 
-        # The IDS reads this table in week 3
         conn.execute(
-            "INSERT INTO login_attempts (username, ip, success) VALUES (?, ?, ?)",
+            "INSERT INTO login_attempts (username, ip, success, kind) VALUES (?, ?, ?, 'password')",
             (username, ip, int(ok)),
         )
-        return row["id"] if ok else None
+        if not ok:
+            return None
+        return {"id": row["id"], "mfa_enabled": bool(row["mfa_enabled"])}
+
+
+def record_attempt(username, ip, ok, kind):
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO login_attempts (username, ip, success, kind) VALUES (?, ?, ?, ?)",
+            (username, ip, int(ok), kind),
+        )
+
+
+def too_many_failures(username, kind, limit=5, window_seconds=300):
+    """Count recent failures of one kind. CURRENT_TIMESTAMP is UTC, matching datetime('now')."""
+    with get_db() as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM login_attempts "
+            "WHERE username = ? AND kind = ? AND success = 0 "
+            "AND timestamp >= datetime('now', ?)",
+            (username, kind, f"-{window_seconds} seconds"),
+        ).fetchone()[0]
+    return n >= limit
