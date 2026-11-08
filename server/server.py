@@ -36,7 +36,13 @@ def login():
     data = request.get_json(silent=True) or {}
     username = data.get("username")
     user = auth.check_login(username, data.get("password"), request.remote_addr)
-    if user is None:
+    if user["status"] == "locked":
+        return jsonify({
+            "ok": False,
+            "message": "Too many failed attempts, try again later",
+            "retry_after": user["retry_after"],
+        }), 429
+    if user["status"] != "ok":
         return jsonify({"ok": False, "message": "Invalid username or password"}), 401
 
     session.clear()
