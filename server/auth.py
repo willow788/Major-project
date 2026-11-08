@@ -1,23 +1,45 @@
 import secrets
 import sqlite3
+from datetime import datetime, timedelta, timezone
 import bcrypt
 from database import get_db
+import audit
 
 MIN_PASSWORD_LEN = 8
-MAX_PASSWORD_BYTES = 72          # bcrypt only uses the first 72 bytes
-STARTING_BALANCE_CENTS = 100000  # 1000.00 of test money
+MAX_PASSWORD_BYTES = 72
+STARTING_BALANCE_CENTS = 100000
 
-# Compared against when the username doesn't exist, so a missing user takes
-# about as long to reject as a wrong password (mitigates timing-based user enumeration).
+LOCK_THRESHOLD = 5      # failed passwords...
+FAILURE_WINDOW = 300    # ...within this many seconds...
+LOCK_SECONDS = 900      # ...locks the account for 15 minutes
+
 _DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt())
 
 
 def _hash_password(password: str) -> str:
-    # gensalt() makes a random salt; bcrypt stores it inside the hash string itself
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
-def register_user(username, password):
+def _seconds_until(iso_ts):
+    dt = datetime.fromisoformat(iso_ts)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int((dt - datetime.now(timezone.utc)).total_seconds())
+
+
+def _recent_failures(conn, username):
+    """Failed password attempts in the window, counted only since the last successful one."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM login_attempts "
+        "WHERE username = ? AND kind = 'password' AND success = 0 "
+        "AND timestamp >= datetime('now', ?) "
+        "AND id > COALESCE((SELECT MAX(id) FROM login_attempts "
+        "                   WHERE username = ? AND kind = 'password' AND success = 1), 0)",
+        (username, f"-{FAILURE_WINDOW} seconds", username),
+    ).fetchone()[0]
+
+
+def register_user(username, password, ip=None):
     if not isinstance(username, str) or not isinstance(password, str):
         return False, "Invalid input"
     username = username.strip()
@@ -29,8 +51,6 @@ def register_user(username, password):
         return False, "Password too long"
 
     try:
-        # One `with` block = one DB transaction: user and account are created
-        # together, or neither is (any exception triggers a rollback).
         with get_db() as conn:
             cur = conn.execute(
                 "INSERT INTO users (username, password_hash) VALUES (?, ?)",
@@ -38,24 +58,43 @@ def register_user(username, password):
             )
             account_no = "".join(secrets.choice("0123456789") for _ in range(10))
             conn.execute(
-                "INSERT INTO accounts (user_id, account_no, balance_paise) VALUES (?, ?, ?)",
+                "INSERT INTO accounts (user_id, account_no, balance_cents) VALUES (?, ?, ?)",
                 (cur.lastrowid, account_no, STARTING_BALANCE_CENTS),
             )
+            audit.log_event("user_registered", user_id=cur.lastrowid,
+                            username=username, ip=ip, conn=conn)
     except sqlite3.IntegrityError:
+        audit.log_event("register_failed", username=username, ip=ip, details="username taken")
         return False, "Username unavailable"
     return True, "Registered successfully"
 
 
 def check_login(username, password, ip):
-    """Return {'id': .., 'mfa_enabled': bool} if the password is right, else None."""
+    """
+    Returns one of:
+      {"status": "ok", "id": ..., "mfa_enabled": bool}
+      {"status": "locked", "retry_after": seconds}
+      {"status": "bad"}
+    """
     if not isinstance(username, str) or not isinstance(password, str):
-        return None
+        return {"status": "bad"}
 
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, password_hash, mfa_enabled FROM users WHERE username = ?",
+            "SELECT id, password_hash, mfa_enabled, locked_until FROM users WHERE username = ?",
             (username,),
         ).fetchone()
+
+        # Locked accounts are rejected before any password check. The attempt is still
+        # recorded (kind='locked') so the IDS can see an attacker who keeps hammering.
+        if row and row["locked_until"]:
+            remaining = _seconds_until(row["locked_until"])
+            if remaining > 0:
+                conn.execute(
+                    "INSERT INTO login_attempts (username, ip, success, kind) "
+                    "VALUES (?, ?, 0, 'locked')", (username, ip))
+                audit.log_event("login_blocked_locked", row["id"], username, ip, conn=conn)
+                return {"status": "locked", "retry_after": remaining}
 
         stored = row["password_hash"].encode() if row else _DUMMY_HASH
         try:
@@ -65,12 +104,22 @@ def check_login(username, password, ip):
         ok = bool(row) and password_ok
 
         conn.execute(
-            "INSERT INTO login_attempts (username, ip, success, kind) VALUES (?, ?, ?, 'password')",
-            (username, ip, int(ok)),
-        )
-        if not ok:
-            return None
-        return {"id": row["id"], "mfa_enabled": bool(row["mfa_enabled"])}
+            "INSERT INTO login_attempts (username, ip, success, kind) "
+            "VALUES (?, ?, ?, 'password')", (username, ip, int(ok)))
+
+        if ok:
+            conn.execute("UPDATE users SET locked_until = NULL WHERE id = ?", (row["id"],))
+            audit.log_event("login_password_ok", row["id"], username, ip, conn=conn)
+            return {"status": "ok", "id": row["id"], "mfa_enabled": bool(row["mfa_enabled"])}
+
+        audit.log_event("login_failed", row["id"] if row else None, username, ip, conn=conn)
+        if row and _recent_failures(conn, username) >= LOCK_THRESHOLD:
+            until = (datetime.now(timezone.utc)
+                     + timedelta(seconds=LOCK_SECONDS)).isoformat(timespec="seconds")
+            conn.execute("UPDATE users SET locked_until = ? WHERE id = ?", (until, row["id"]))
+            audit.log_event("account_locked", row["id"], username, ip,
+                            details=f"locked {LOCK_SECONDS}s", conn=conn)
+        return {"status": "bad"}
 
 
 def record_attempt(username, ip, ok, kind):
@@ -82,7 +131,6 @@ def record_attempt(username, ip, ok, kind):
 
 
 def too_many_failures(username, kind, limit=5, window_seconds=300):
-    """Count recent failures of one kind. CURRENT_TIMESTAMP is UTC, matching datetime('now')."""
     with get_db() as conn:
         n = conn.execute(
             "SELECT COUNT(*) FROM login_attempts "

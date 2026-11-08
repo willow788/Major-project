@@ -33,6 +33,24 @@ CREATE TABLE IF NOT EXISTS security_alerts (
   
 CREATE TABLE IF NOT EXISTS blocked_ips (
   ip TEXT PRIMARY KEY, reason TEXT, blocked_at TEXT DEFAULT CURRENT_TIMESTAMP);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY,
+  timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  event TEXT NOT NULL,
+  user_id INTEGER, username TEXT, ip TEXT, details TEXT
+);
+
+-- Append-only: block edits and deletes at the database level
+CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+
+-- Indexes the IDS will need: "events from this IP / user in the last N seconds"
+CREATE INDEX IF NOT EXISTS idx_attempts_ip_time ON login_attempts(ip, timestamp);
+CREATE INDEX IF NOT EXISTS idx_attempts_user_time ON login_attempts(username, timestamp);
+CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_log(event, timestamp);
 """
 
 def get_db():
