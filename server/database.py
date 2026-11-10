@@ -54,6 +54,9 @@ CREATE INDEX IF NOT EXISTS idx_audit_event_time ON audit_log(event, timestamp);
 """
 
 def get_db():
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.executescript(SCHEMA)
 
     #connect to the database
     conn = sqlite3.connect(DB_PATH)

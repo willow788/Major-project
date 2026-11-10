@@ -6,6 +6,7 @@ from functools import wraps
 import transactions
 import time
 import mfa
+from database import init_db, get_db
 
 PENDING_TTL = 5 * 60  # seconds to wait for a pending TOTP code before it expires
 app = Flask(__name__)
@@ -17,6 +18,14 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,   # not readable from JavaScript
     SESSION_COOKIE_SAMESITE="Lax",
 )
+@app.before_request
+def block_banned_ips():
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM blocked_ips WHERE ip = ?", (request.remote_addr,)
+        ).fetchone()
+    if row:
+        return jsonify({"ok": False, "message": "Access denied"}), 403
 
 
 @app.route("/")
