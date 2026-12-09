@@ -1,5 +1,32 @@
-certs/*.key
+# Python
+__pycache__/
+*.py[cod]
+.venv/
 venv/
-ids\__pycache__
-__pycache__
-certs
+
+# Secrets and certificates
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+*-journal
+*.db-shm
+*.db-wal
+
+# Logs
+*.log
+logs/
+
+# IDE and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
