@@ -12,6 +12,8 @@ venv/
 *.pem
 *.p12
 *.pfx
+*.crt
+
 
 # Temporary test data
 cookies.txt
