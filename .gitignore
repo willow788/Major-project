@@ -12,6 +12,7 @@ venv/
 *.pem
 *.p12
 *.pfx
+*.txt
 
 # Databases
 *.db
