@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 venv/
 
-# Secrets and certificates
+# Secrets
 .env
 .env.*
 !.env.example
@@ -12,7 +12,10 @@ venv/
 *.pem
 *.p12
 *.pfx
-*.txt
+
+# Temporary test data
+cookies.txt
+bob.txt
 
 # Databases
 *.db
@@ -26,7 +29,7 @@ venv/
 *.log
 logs/
 
-# IDE and OS files
+# IDE and OS
 .vscode/
 .idea/
 .DS_Store
