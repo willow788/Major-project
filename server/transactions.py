@@ -5,7 +5,8 @@ MAX_TRANSFER_CENTS = 10_000_000  # 100,000.00 per transfer
 
 
 def cents_to_str(cents):
-    """Integer cents -> '1000.00'. The only place money is formatted, and no floats are used."""
+    """Format integer cents, including values returned as floats by SQLite's REAL column."""
+    cents = int(cents)
     return f"{cents // 100}.{cents % 100:02d}"
 
 

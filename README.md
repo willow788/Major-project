@@ -100,15 +100,15 @@ python ids/log_analyzer.py
 
 The analyzer checks the database every two seconds for repeated password failures, password spraying, and MFA guessing. It records deduplicated alerts in SQLite and automatically blocks qualifying source IPs, except for `127.0.0.1` and `::1`. Blocked addresses are denied by the API. Stop the analyzer with Ctrl+C.
 
-## Smoke check
+## Database tests
 
-The repository includes a small database foreign-key check:
+Run all tests from the repository root with:
 
 ```bash
-python tests/test_1.py
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
-It attempts to insert an account referencing a nonexistent user and prints the resulting database constraint error.
+The separate test files cover account foreign keys, transfers and amount validation, and audit-log behavior. They use temporary databases and do not modify `server/bank.db`.
 
 ## Data and configuration
 
